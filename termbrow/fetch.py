@@ -59,10 +59,10 @@ AD_HOSTS = (
 )
 
 _LINK_RE = re.compile(r"\[([^\]]+)\]\((https?://[^)\s]+)\)")
-_WORD_RE = re.compile(r"[A-Za-z][A-Za-z'\-]{2,}")
+_WORD_RE = re.compile(r"[A-Za-z][A-Za-z0-9'\-]{2,}")
 
-# Small English stopword set — enough to keep keyword extraction focused on
-# topic words without pulling in a heavyweight NLP dependency.
+# English + generic journalism stopword set — keeps keyword extraction focused
+# on real domain nouns without pulling in a heavyweight NLP dependency.
 _STOPWORDS = {
     "the", "and", "for", "are", "but", "not", "you", "all", "any", "can", "her",
     "was", "one", "our", "out", "day", "get", "has", "him", "his", "how", "man",
@@ -74,6 +74,25 @@ _STOPWORDS = {
     "would", "there", "their", "about", "could", "other", "these", "those", "into",
     "also", "after", "first", "where", "being", "while", "should", "because",
     "through", "between", "however", "said", "says", "each", "most", "may", "used",
+    # Generic journalism & filler nouns/verbs that otherwise dominate feeds
+    "people", "person", "year", "years", "month", "months", "week", "weeks",
+    "days", "today", "yesterday", "tomorrow", "world", "country", "countries",
+    "state", "states", "national", "public", "local", "government", "company",
+    "companies", "group", "team", "report", "reports", "reported", "news",
+    "article", "story", "page", "read", "reading", "site", "link", "post",
+    "system", "systems", "data", "study", "research", "paper", "project",
+    "work", "working", "works", "part", "parts", "case", "point", "thing",
+    "things", "number", "percent", "million", "billion", "thousand", "hundred",
+    "according", "including", "called", "around", "another", "without", "before",
+    "during", "already", "against", "under", "within", "since", "still", "even",
+    "back", "down", "away", "then", "both", "same", "every", "never", "always",
+    "often", "early", "later", "recent", "next", "last", "second", "third",
+    "different", "several", "large", "small", "high", "short", "right", "left",
+    "best", "better", "great", "real", "true", "full", "open", "free", "based",
+    "using", "found", "made", "taken", "does", "doing", "done", "having",
+    "might", "must", "told", "asked", "wrote", "shows", "showed", "known",
+    "help", "helps", "need", "needs", "wants", "look", "looks", "find", "keep",
+    "give", "think", "user", "users",
 }
 
 
@@ -101,14 +120,37 @@ def _defuse_ad_links(markdown: str) -> str:
 
 
 def extract_keywords(title: str, body: str, n: int = 8) -> list[str]:
-    """Frequency-based topic words from the article, title words weighted 3x."""
-    counts: dict[str, int] = {}
-    for source, weight in ((title, 3), (body, 1)):
-        for w in _WORD_RE.findall(source.lower()):
-            if w in _STOPWORDS or len(w) < 4:
+    """Frequency-based domain topic extraction with title & technical-term weighting."""
+    counts: dict[str, float] = {}
+    for source, base_weight in ((title, 3.0), (body, 1.0)):
+        for raw in _WORD_RE.findall(source):
+            cleaned = raw.strip("'-")
+            w = cleaned.lower()
+            if not w or w in _STOPWORDS:
                 continue
-            counts[w] = counts.get(w, 0) + weight
-    ranked = sorted(counts.items(), key=lambda kv: kv[1], reverse=True)
+            # Allow 3-char uppercase acronyms (e.g. LIGO, AMD, DNA, GPU, RF);
+            # otherwise require >= 4 chars to skip short function words.
+            is_acronym = cleaned.isupper() and len(cleaned) >= 3
+            has_tech_shape = any(c.isdigit() for c in cleaned) or ("-" in cleaned and len(cleaned) >= 5)
+            if len(w) < 4 and not is_acronym:
+                continue
+            # Lightly boost domain acronyms and alphanumeric/hyphenated technical terms
+            bonus = 1.5 if (is_acronym or has_tech_shape) else 1.0
+            counts[w] = counts.get(w, 0.0) + base_weight * bonus
+
+    # Collapse simple trailing-'s' plural duplicates into whichever form scored higher
+    merged: dict[str, float] = {}
+    for w, score in sorted(counts.items(), key=lambda kv: kv[1], reverse=True):
+        singular = w[:-1] if len(w) > 4 and w.endswith("s") and not w.endswith("ss") else ""
+        plural = w + "s"
+        if singular and singular in merged:
+            merged[singular] += score
+        elif plural in merged:
+            merged[plural] += score
+        else:
+            merged[w] = score
+
+    ranked = sorted(merged.items(), key=lambda kv: kv[1], reverse=True)
     return [w for w, _ in ranked[:n]]
 
 

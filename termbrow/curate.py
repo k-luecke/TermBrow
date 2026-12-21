@@ -42,7 +42,7 @@ _AHMIA_ONION = "juhanurmihxlp77nkq76byazcldy2hlmovfu2epvl5ankdibsot4csyd.onion"
 # Wikimedia's API enforces a stricter User-Agent policy than its page endpoint:
 # it wants an app name + contact. Bare "Mozilla" strings get 403'd here.
 WIKI_HEADERS = {
-    "User-Agent": "TermBrow/1.0 (https://github.com/termbrow; reader@termbrow.local) httpx",
+    "User-Agent": "TermBrow/1.0 (https://github.com/k-luecke/TermBrow; reader@termbrow.local) httpx",
     "Accept": "application/json",
 }
 
